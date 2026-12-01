@@ -29,6 +29,15 @@ class AttachmentController extends Controller
 
         abort_if(! Storage::exists($attachment->file_path), 404, 'File not found.');
 
+        // punchlist_revision PDFs are embedded inline in the verify-mode PdfViewer
+        // iframe — Storage::download() always forces Content-Disposition: attachment,
+        // which browsers refuse to render inside an iframe, leaving the pane blank.
+        if ($attachment->type === 'punchlist_revision') {
+            return Storage::response($attachment->file_path, $attachment->original_filename, [
+                'Content-Type' => 'application/pdf',
+            ]);
+        }
+
         return Storage::download($attachment->file_path, $attachment->original_filename);
     }
 
