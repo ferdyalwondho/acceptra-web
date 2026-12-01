@@ -47,10 +47,11 @@ class DocumentExcelExport
         // Write data rows using Eloquent chunk to avoid loading all into memory
         $rowIndex = 2;
         $query
-            ->with(['partner', 'approvalSteps.approver'])
+            ->with(['partner', 'approvalSteps.approver', 'punchlistVerifications'])
             ->chunk(500, function ($documents) use ($sheet, &$rowIndex) {
                 foreach ($documents as $doc) {
-                    $steps = $doc->approvalSteps->keyBy('level_order');
+                    $steps         = $doc->approvalSteps->keyBy('level_order');
+                    $verifications = $doc->punchlistVerifications->keyBy('approval_step_id');
 
                     $row = [
                         $doc->unique_id,
@@ -60,13 +61,25 @@ class DocumentExcelExport
                         $doc->sow_name,
                         $doc->partner?->name,
                         $doc->date_atp_submission?->format('d M Y') ?? $doc->created_at->format('d M Y'),
-                        $doc->status_code,
+                        AtpStatusLabels::label($doc->status_code) ?? $doc->status_code,
                     ];
 
                     // L1–L4 — Status / Approver / Date / Notes per level
                     foreach ([1, 2, 3, 4] as $level) {
-                        $step   = $steps->get($level);
-                        $row[] = $step?->status;
+                        $step         = $steps->get($level);
+                        $verification = $step ? $verifications->get($step->id) : null;
+
+                        // A punchlist verification action supersedes the frozen
+                        // ApprovalStep status ('approved_with_punchlist' never changes
+                        // once set) — same override ApprovalController::history applies,
+                        // otherwise the export keeps showing the pre-verification status.
+                        $status = match ($verification?->status) {
+                            'verified' => 'Punchlist Revision Verified',
+                            'rejected' => 'Punchlist Revision Rejected',
+                            default    => $step?->status,
+                        };
+
+                        $row[] = $status;
                         $row[] = $step?->approver?->name ?? $step?->offline_approver_name;
                         $row[] = $step?->action_at?->format('d M Y') ?? $step?->offline_date?->format('d M Y');
                         $row[] = $step?->status === 'rejected' ? $step?->reject_reason : $step?->punchlist_notes;
