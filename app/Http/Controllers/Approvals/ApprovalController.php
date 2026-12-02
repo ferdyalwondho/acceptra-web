@@ -145,10 +145,11 @@ class ApprovalController extends Controller
                 // A punchlist verification action supersedes the frozen ApprovalStep
                 // status ('approved_with_punchlist' never changes once set) — reflect
                 // what the approver actually did most recently instead of stale history.
-                $myAction = match ($myVerification?->status) {
-                    'verified' => 'Punchlist Revision Verified',
-                    'rejected' => 'Punchlist Revision Rejected',
-                    default    => $actionLabels[$myStep?->status] ?? $myStep?->status ?? '—',
+                $myAction = match (true) {
+                    $myVerification?->status === 'verified' => 'Punchlist Revision Verified',
+                    $myVerification?->status === 'rejected' => 'Punchlist Revision Rejected',
+                    $myVerification?->status === 'pending' && $doc->status_code === '15' => 'Punchlist Revision On Review',
+                    default => $actionLabels[$myStep?->status] ?? $myStep?->status ?? '—',
                 };
                 $myDateRaw = match ($myVerification?->status) {
                     'verified' => $myVerification->verified_at,

@@ -15,8 +15,15 @@ const appName = import.meta.env.VITE_APP_NAME || 'Acceptra';
 // as a blank page with no feedback — surface it instead of leaving the user stuck.
 router.on('httpException', (event) => {
     const status = event.detail.response.status;
+
+    if (status === 419) {
+        window.alert('Sesi Anda sudah berakhir karena halaman ini dibiarkan terbuka tanpa aktivitas terlalu lama. Silakan muat ulang halaman, lalu ulangi proses approval/reject Anda.');
+        window.location.reload();
+        return false;
+    }
+
     if (status === 403 || status === 404 || status === 422) {
-        window.alert('Aksi ini tidak diizinkan atau halaman tidak ditemukan. Silakan kembali dan coba lagi.');
+        window.alert('Aksi ini tidak bisa diproses — kemungkinan status dokumen ini sudah berubah (misalnya sudah diproses dari sisi lain) atau halaman tidak ditemukan. Silakan muat ulang halaman dan periksa status dokumen terbaru.');
         window.history.back();
         return false;
     }
