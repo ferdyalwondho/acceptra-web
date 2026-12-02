@@ -306,19 +306,34 @@ class DashboardController extends Controller
         $stats = $this->approvalStatusCounts($user->id);
 
         // 5 most recent steps this approver acted on
-        $recentHistory = ApprovalStep::with('document')
+        $recentHistory = ApprovalStep::with(['document.punchlistVerifications'])
             ->where('approver_id', $user->id)
             ->whereIn('status', ['approved', 'approved_with_punchlist', 'rejected', 'offline_approved'])
             ->orderByDesc('action_at')
             ->limit(5)
             ->get()
-            ->map(fn (ApprovalStep $step) => [
-                'documentId' => $step->document_id,
-                'uniqueId'   => $step->document?->unique_id,
-                'sowName'    => $step->document?->sow_name,
-                'status'     => $step->status,
-                'actionAt'   => $step->action_at?->format('d M Y'),
-            ]);
+            ->map(function (ApprovalStep $step) {
+                $verification = $step->document?->punchlistVerifications
+                    ->firstWhere('approval_step_id', $step->id);
+
+                // A punchlist verification action supersedes the frozen ApprovalStep
+                // status ('approved_with_punchlist' never changes once set) — same
+                // override ApprovalController::history() and DocumentExcelExport apply.
+                $status = match (true) {
+                    $verification?->status === 'verified' => 'punchlist_verified',
+                    $verification?->status === 'rejected' => 'punchlist_rejected',
+                    $verification?->status === 'pending' && $step->document?->status_code === '15' => 'punchlist_on_review',
+                    default => $step->status,
+                };
+
+                return [
+                    'documentId' => $step->document_id,
+                    'uniqueId'   => $step->document?->unique_id,
+                    'sowName'    => $step->document?->sow_name,
+                    'status'     => $status,
+                    'actionAt'   => $step->action_at?->format('d M Y'),
+                ];
+            });
 
         return Inertia::render('Dashboard/Approver', [
             'need_approval'       => $needApproval,

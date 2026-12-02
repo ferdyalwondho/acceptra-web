@@ -154,7 +154,10 @@
     "history_empty": "No approval history yet.",
     "action_approved": "Approved",
     "action_punchlist": "w/ Punchlist",
-    "action_rejected": "Rejected"
+    "action_rejected": "Rejected",
+    "action_punchlist_verified": "Punchlist Revision Verified",
+    "action_punchlist_rejected": "Punchlist Revision Rejected",
+    "action_punchlist_on_review": "Punchlist Revision On Review"
   },
   "approvals": {
     "index_page_title": "Need Approval — Acceptra",

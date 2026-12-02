@@ -128,6 +128,9 @@ export default function DashboardApprover({ need_approval, need_approval_count, 
     approved_with_punchlist: { label: t('approver_dashboard.action_punchlist'),icon: <ClipboardList className="h-3.5 w-3.5" />, cls: 'text-warning' },
     rejected:                { label: t('approver_dashboard.action_rejected'), icon: <XCircle className="h-3.5 w-3.5" />,       cls: 'text-danger'  },
     offline_approved:        { label: t('approver_dashboard.action_approved'), icon: <CheckCircle2 className="h-3.5 w-3.5" />, cls: 'text-success'  },
+    punchlist_verified:      { label: t('approver_dashboard.action_punchlist_verified'),  icon: <CheckCircle2 className="h-3.5 w-3.5" />,  cls: 'text-success'  },
+    punchlist_rejected:      { label: t('approver_dashboard.action_punchlist_rejected'),  icon: <XCircle className="h-3.5 w-3.5" />,       cls: 'text-danger'  },
+    punchlist_on_review:     { label: t('approver_dashboard.action_punchlist_on_review'), icon: <ClipboardList className="h-3.5 w-3.5" />, cls: 'text-warning' },
   };
 
   return (

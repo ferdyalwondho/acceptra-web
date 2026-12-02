@@ -73,10 +73,11 @@ class DocumentExcelExport
                         // ApprovalStep status ('approved_with_punchlist' never changes
                         // once set) — same override ApprovalController::history applies,
                         // otherwise the export keeps showing the pre-verification status.
-                        $status = match ($verification?->status) {
-                            'verified' => 'Punchlist Revision Verified',
-                            'rejected' => 'Punchlist Revision Rejected',
-                            default    => $step?->status,
+                        $status = match (true) {
+                            $verification?->status === 'verified' => 'Punchlist Revision Verified',
+                            $verification?->status === 'rejected' => 'Punchlist Revision Rejected',
+                            $verification?->status === 'pending' && $doc->status_code === '15' => 'Punchlist Revision On Review',
+                            default => $step?->status,
                         };
 
                         $row[] = $status;
