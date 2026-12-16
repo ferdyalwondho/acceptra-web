@@ -304,3 +304,122 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml logs <nama_servi
 - `APP_DEBUG=false` wajib di production — jangan pernah diubah ke `true` di server production.
 - Rotasi `APP_KEY` akan membuat semua session aktif invalid — lakukan hanya saat benar-benar diperlukan.
 - Cloudflare Origin Certificate berlaku 15 tahun — tidak perlu diperbarui dalam waktu dekat.
+
+---
+
+## H. Backup Otomatis Database ke Google Drive (sekali setup per server)
+
+Backup harian otomatis (DB + `.env`, terenkripsi) ke Google Drive via `rclone` + cron. Dipasang pertama kali setelah insiden ransomware di provider hosting staging (Biznet Gio, Des 2026) — tujuannya supaya kalau provider down lagi, ada salinan offsite yang siap dipakai migrasi ke server baru.
+
+> **Scope backup cuma DB + `.env`.** Dokumen upload (PDF/signature) ada di Cloudflare R2 (`FILESYSTEM_DISK=s3`) — provider terpisah, tidak perlu dibackup ulang di sini. Container (`app`/`nginx`/`redis`/`queue`/`scheduler`) juga tidak perlu dibackup — stateless, dibuat ulang dari `Dockerfile`/`docker-compose.yml` yang sudah ada di git.
+
+### H1. Install rclone di VPS
+```bash
+sudo apt-get install -y rclone
+```
+
+### H2. Setup koneksi Google Drive (butuh browser — jalankan dari komputer lokal, BUKAN dari VPS)
+VPS tidak punya browser, jadi proses otorisasi OAuth dilakukan di komputer lokal dulu, baru hasil konfigurasinya disalin ke VPS.
+
+Di komputer lokal:
+```bash
+brew install rclone   # macOS. Linux: curl https://rclone.org/install.sh | sudo bash
+rclone config create gdrive_acceptra drive scope=drive.file
+```
+Browser lokal akan terbuka otomatis → login & klik **Allow** dengan akun Google yang mau dipakai menyimpan backup. `scope=drive.file` dipakai supaya rclone cuma bisa akses file yang ia buat sendiri (bukan seluruh Drive akun tsb) — membatasi dampak kalau token ini bocor.
+
+Buat folder tujuan di Drive (sekali saja):
+```bash
+rclone mkdir gdrive_acceptra:"Acceptra Backups"
+```
+
+Salin config (berisi refresh token) ke VPS:
+```bash
+ssh -i ~/.ssh/acceptra.pem superadmin@<IP-VPS> "mkdir -p ~/.config/rclone && chmod 700 ~/.config/rclone"
+scp -i ~/.ssh/acceptra.pem ~/.config/rclone/rclone.conf superadmin@<IP-VPS>:~/.config/rclone/rclone.conf
+ssh -i ~/.ssh/acceptra.pem superadmin@<IP-VPS> "chmod 600 ~/.config/rclone/rclone.conf"
+```
+
+### H3. Buat passphrase enkripsi khusus untuk backup otomatis
+```bash
+openssl rand -base64 32 | ssh -i ~/.ssh/acceptra.pem superadmin@<IP-VPS> "cat > ~/.backup_passphrase && chmod 600 ~/.backup_passphrase"
+```
+**Simpan passphrase ini di password manager sebelum lanjut.** GPG symmetric encryption tidak bisa di-recover — kalau passphrase ini hilang, semua backup yang sudah terenkripsi dengannya tidak bisa dibuka lagi selamanya.
+
+### H4. Pasang script backup di VPS
+Taruh di `~/scripts/backup_to_drive.sh` — **sengaja di `/home/superadmin/`, bukan di `/var/www/acceptra`**, supaya tidak pernah ikut tersentuh `git pull`/`checkout`/deploy apa pun ke depannya.
+
+```bash
+mkdir -p ~/scripts ~/backups
+cat > ~/scripts/backup_to_drive.sh << 'SCRIPT_EOF'
+#!/bin/bash
+set -uo pipefail
+
+BACKUP_DIR=/home/superadmin/backups
+PASS_FILE=/home/superadmin/.backup_passphrase
+LOG=/home/superadmin/backup.log
+RETENTION_DAYS=30
+REMOTE='gdrive_acceptra:Acceptra Backups'
+
+mkdir -p "$BACKUP_DIR"
+TS=$(date +%Y%m%d_%H%M%S)
+DUMP="$BACKUP_DIR/backup_acceptra_${TS}.sql.gz"
+ENVCOPY="$BACKUP_DIR/env_backup_${TS}"
+BUNDLE="$BACKUP_DIR/acceptra_staging_backup_${TS}.tar.gz"
+ENC="$BUNDLE.gpg"
+
+log() { echo "[$(date '+%F %T')] $1" >> "$LOG"; }
+
+fail() {
+  log "ERROR: $1"
+  rm -f "$DUMP" "$ENVCOPY" "$BUNDLE"
+  exit 1
+}
+
+docker exec acceptra_pgsql pg_dump -U acceptra -d acceptra 2>>"$LOG" | gzip > "$DUMP" || fail "pg_dump failed"
+cp /var/www/acceptra/.env "$ENVCOPY" || fail "env copy failed"
+
+gzip -t "$DUMP" || fail "dump gzip integrity check failed"
+zcat "$DUMP" | tail -5 | grep -q "PostgreSQL database dump complete" || fail "dump missing completion marker"
+
+tar czf "$BUNDLE" -C "$BACKUP_DIR" "$(basename "$DUMP")" "$(basename "$ENVCOPY")" || fail "tar bundling failed"
+
+[ -f "$PASS_FILE" ] || fail "passphrase file missing at $PASS_FILE"
+cat "$PASS_FILE" | gpg --batch --yes --passphrase-fd 0 -c --cipher-algo AES256 "$BUNDLE" || fail "gpg encryption failed"
+
+rm -f "$DUMP" "$ENVCOPY" "$BUNDLE"
+
+if rclone copy "$ENC" "$REMOTE" 2>>"$LOG"; then
+  log "OK: uploaded $(basename "$ENC") ($(du -h "$ENC" | cut -f1))"
+else
+  log "WARNING: rclone upload failed, keeping local encrypted copy at $ENC"
+fi
+
+find "$BACKUP_DIR" -name 'acceptra_staging_backup_*.tar.gz.gpg' -mtime +$RETENTION_DAYS -delete
+rclone delete --min-age "${RETENTION_DAYS}d" "$REMOTE" 2>>"$LOG"
+SCRIPT_EOF
+chmod 700 ~/scripts/backup_to_drive.sh
+```
+
+> Nama container postgres (`acceptra_pgsql`) dan path `.env` di script di atas mengasumsikan nama default `docker-compose.yml`. Sesuaikan kalau container name di server Anda beda.
+
+### H5. Pasang cron (jalan tengah malam, waktu lokal server)
+```bash
+timedatectl   # pastikan timezone server, mis. Asia/Jakarta
+(crontab -l 2>/dev/null; echo '0 0 * * * /home/superadmin/scripts/backup_to_drive.sh') | crontab -
+crontab -l    # verifikasi
+```
+
+### H6. Test manual sebelum percaya ke cron
+```bash
+bash ~/scripts/backup_to_drive.sh
+cat ~/backup.log                                    # harus ada baris "OK: uploaded ..."
+rclone lsf "gdrive_acceptra:Acceptra Backups"       # file harus muncul
+```
+Test juga bisa dibuka lagi (decrypt) sebelum benar-benar mengandalkannya:
+```bash
+cat ~/.backup_passphrase | gpg --batch --yes --passphrase-fd 0 -d ~/backups/<nama_file>.tar.gz.gpg | tar tz
+```
+
+### H7. Kalau migrasi ke server baru
+Config rclone (`~/.config/rclone/rclone.conf`) dan file passphrase **tidak ikut pindah otomatis** — ulangi H1–H6 di server baru. Kalau mau pakai Drive remote yang sama (folder "Acceptra Backups" yang sudah ada), cukup salin ulang `rclone.conf` dari server lama / dari komputer lokal yang dipakai waktu setup H2, tidak perlu otorisasi OAuth browser lagi.
