@@ -53,8 +53,11 @@ class DocumentQueryService
             // Read-only region monitoring — unlike the approver_* branch above, this is
             // NOT scoped to approval_steps involvement, and has no status filter, so a
             // Viewer (Customer) sees every document (any status) in their assigned
-            // region(s), not just ones they personally have a stake in.
-            $query->whereIn('cluster_zone', ClusterApproverResolutionService::viewerClusterNames($user));
+            // region(s), not just ones they personally have a stake in. Not yet assigned
+            // any region is not yet restricted, so it falls through to "sees all" — same
+            // policy as DashboardController::approvalStatusCounts()'s cluster filter.
+            $clusterNames = ClusterApproverResolutionService::viewerClusterNames($user)->all();
+            $query->when($clusterNames, fn (Builder $q) => $q->whereIn('cluster_zone', $clusterNames));
         }
         // Aviat roles (admin/super_admin/viewer) see all documents
 
