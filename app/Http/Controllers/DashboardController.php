@@ -359,7 +359,7 @@ class DashboardController extends Controller
                 'approvalSteps' => fn ($q) =>
                     $q->where('is_active', true)->where('status', 'pending'),
             ])
-            ->whereIn('cluster_zone', $clusterNames)
+            ->when($clusterNames, fn ($q) => $q->whereIn('cluster_zone', $clusterNames))
             ->whereHas('approvalSteps', fn ($q) =>
                 $q->where('is_active', true)->where('status', 'pending')
             )
@@ -383,7 +383,7 @@ class DashboardController extends Controller
                 'punchlistVerifications' => fn ($q) => $q->where('status', 'pending'),
                 'punchlistVerifications.approvalStep',
             ])
-            ->whereIn('cluster_zone', $clusterNames)
+            ->when($clusterNames, fn ($q) => $q->whereIn('cluster_zone', $clusterNames))
             ->where('status_code', '15')
             ->whereHas('punchlistVerifications', fn ($q) => $q->where('status', 'pending'))
             ->get()
@@ -417,7 +417,7 @@ class DashboardController extends Controller
 
         // A Viewer (Customer) never acts on a step, so "recent history" is repurposed as
         // the most recently completed documents in the region, in the same list shape.
-        $recentHistory = Document::whereIn('cluster_zone', $clusterNames)
+        $recentHistory = Document::when($clusterNames, fn ($q) => $q->whereIn('cluster_zone', $clusterNames))
             ->whereIn('status_code', self::DONE_STATUS_CODES)
             ->orderByDesc('date_atp_approved')
             ->limit(5)
